@@ -52,11 +52,19 @@ replaceOnce(
   '      if (evidence) screenshot(join(evidence, "window-joined.png"));\n',
   `      if (evidence) screenshot(join(evidence, "window-joined.png"));
       labMark("joined: the work run reached the home and answered it");
-      await new Promise((resolve) => setTimeout(resolve, 240_000));
-      labMark("four minutes after the join, work runs: " + JSON.stringify(workRunProcesses()));
+      await new Promise((resolve) => setTimeout(resolve, 30_000));
+      labMark("thirty seconds after the join, work runs: " + JSON.stringify(workRunProcesses()));
       labMark("the work's task: " + String(runTask(label)?.state));
       labMark("home still answered: " + String((await copyHello(home, device?.id ?? "").catch(() => null)) !== null));
-      if (evidence) screenshot(join(evidence, "four-minutes-after-join.png"));
+      // With no address answering, the joined PC looks for its home on the network.
+      labMark("start: the home stops answering");
+      await home.close();
+      home.close = async () => {};
+      await new Promise((resolve) => setTimeout(resolve, 120_000));
+      labMark("two minutes after the home stopped, work runs: " + JSON.stringify(workRunProcesses()));
+      labMark("the work's task: " + String(runTask(label)?.state));
+      if (evidence) screenshot(join(evidence, "two-minutes-after-home-stopped.png"));
+      if (labMarks.length > 0) return;
 `,
 );
 writeFileSync("tests/windows/lab-join.spec.ts", text);

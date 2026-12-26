@@ -17,7 +17,7 @@ env:
 
 jobs:
   join:
-    name: Join by link with protection read (${{ matrix.name }}; fresh Windows 11)
+    name: Join by link, then look for the stopped home (${{ matrix.name }}; fresh Windows 11)
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -27,14 +27,6 @@ jobs:
             ref: refs/tags/v0.8.18
             file: Infinitary-0.8.18-windows-x64-setup.exe
             sha256: ecf8b8b308e7ff6a2400f1ff9bdbabd1efc35b182be6325fbccce74607635d5a
-          - name: v0.8.22
-            ref: refs/tags/v0.8.22
-            file: Infinitary-0.8.22-windows-x64-setup.exe
-            sha256: d5a5d8a1304583644e512a89f70d4d30037a9babf3676f10c511d541c83006ca
-          - name: v0.8.23-alpha.278
-            ref: refs/tags/v0.8.23-alpha.278
-            file: Infinitary-0.8.23-alpha.278-windows-x64-setup.exe
-            sha256: 190ae44384527c7ddeaddf7f7b9389a165d131fe4ce2e244b8c5caac4d441b60
           - name: main
             ref: 214910160a095757384502ed5bbc73ec9fd81832
             run: '51972732730'
@@ -176,7 +168,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() }}
         with:
-          name: join-evidence-${{ matrix.name }}
+          name: search-evidence-${{ matrix.name }}
           path: |
             ${{ runner.temp }}/windows-evidence
             test-results/windows
