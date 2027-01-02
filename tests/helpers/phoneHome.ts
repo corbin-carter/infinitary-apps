@@ -170,7 +170,9 @@ export async function startPhoneHome(
     paths.modelsPath,
     JSON.stringify(options.launch ? prepareLaunchHome(models) : models),
   );
-  const settingsSeed = options.settings ? await seedPhoneSettings(root, userData) : undefined;
+  const settingsSeed = options.settings
+    ? await seedPhoneSettings(root, userData, options.settingsAntigravity)
+    : undefined;
   const call = options.call ? await startPhoneCall(userData, provider) : undefined;
   let secretConfirms = 0;
   /** INF-5265: the cards `homes-card` made on this home. */
@@ -616,12 +618,12 @@ export async function startPhoneHome(
         }
         if (channel === "inf:cards:picture" && Array.isArray(args) && args[0] === latePicture?.name)
           latePicture?.asked.resolve();
-        if (channel === "inf:quota:opened") settings.noteAllowanceOpen();
+        if (channel === "inf:quota:opened" || channel === "inf:quota:snapshot")
+          settings.noteAllowanceRequest(channel);
         const held = [cardHold?.channel].flat().includes(channel) ? cardHold : undefined;
         if (held && !(Number((args as unknown[])[2]) < held.from)) {
           held.entered.resolve();
           await held.released.promise;
-          if (channel === "inf:quota:opened" && options.settings) await settings.refreshAllowance();
         }
         await sentRows.read(channel, args);
         if (refuseNext && channel === refuseNext.channel) {
@@ -1111,7 +1113,7 @@ export async function startPhoneHome(
           result = await settings.state();
           break;
         case "POST settings-allowance":
-          result = await settings.refreshAllowance();
+          result = await settings.refreshCodexAllowance();
           break;
         // INF-3830 piece 2's phone part: the fixture panel on the computer, its data, its stop and its library.
         case "POST panel-seed":

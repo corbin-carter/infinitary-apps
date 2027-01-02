@@ -694,6 +694,8 @@ A sandbox or renderer that dies is started again for the next page, and the page
 The script speaks the app's language (`catalog_language`), set before the first page and again after the person picks another.
 Settings reads all five as it opens, and a page the computer refuses stays off the list; out of reach each keeps its last reading.
 The open page reads again when the computer comes into reach and once the computer's words about accounts, allowance, projects or runbooks settle (`PhoneSession.settingsRevision`), and Usage on new work too; Intelligence also reads every ten seconds and Automation every thirty.
+Opening Intelligence on a full connection also asks for fresh Antigravity allowance while showing the saved reading.
+The Settings list and later reads use saved allowance, as do read-only connections and older computers without the request.
 On a phone the computer lets only read, and out of reach, every page shows with its switches and buttons off.
 Signing in, and making, changing or deleting, stay on the computer, and each page's last line says where.
 Intelligence picks one computer at a time where other computers run work, with its pills, the warn dot after a computer's name while it needs a look and TalkBack reading why, as on the iPhone.

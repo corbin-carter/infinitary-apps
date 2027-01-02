@@ -115,6 +115,7 @@ class PhoneSettingsTest {
 
     /** Every change a Settings page offers, as its control asks it. */
     private val actions: List<Pair<String, suspend PhoneSettings.() -> Unit>> = listOf(
+        "open Intelligence" to { intelligenceOpened() },
         "pause a rule" to { setRule("rule-friday", "pause") },
         "apply a rule's project file" to { applyRule("rule-friday", "4f1c2d9") },
         "pause all" to { pauseAll() },
@@ -129,7 +130,7 @@ class PhoneSettingsTest {
 
     /**
      * Formal verification, bounded check: every page action × each access the computer gives (full, read) × in reach or
-     * out of reach, 40 cases, on the real session. The rule: a phone the computer lets only read, or one out of reach,
+     * out of reach, on the real session. The rule: a phone the computer lets only read, or one out of reach,
      * sends no change from the Settings pages, whichever page action is asked; a phone that may change things in reach
      * sends exactly the one it asked.
      */
@@ -142,6 +143,19 @@ class PhoneSettingsTest {
             val expected = if (access == "full" && inReach) 1 else 0
             assertEquals("$name, access $access, ${if (inReach) "in reach" else "out of reach"}", expected, h.changesSent.size)
         }
+    }
+
+    @Test fun openingIntelligenceDoesNotWaitOnTheConnectionWatchdog() = runTest {
+        val h = Harness(this)
+        h.reach("full")
+        val opening = backgroundScope.launch { h.settings.intelligenceOpened() }
+        runCurrent()
+        assertEquals(listOf(PhoneRequest.`quotaOpened`.raw), h.changesSent)
+        assertEquals("The refresh reply is still held", true, opening.isActive)
+        assertEquals("A slow allowance read does not count towards the watchdog", false, h.session.awaitsAnswer)
+        h.computer.answer()
+        runCurrent()
+        assertEquals(false, opening.isActive)
     }
 
     /** The iPhone's rule (docs/ios.md, "Settings pages in the computer's words"): out of reach, the last reading stays. */

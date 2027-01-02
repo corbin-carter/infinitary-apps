@@ -1,16 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { parseUsageReport } from "@core/antigravity/usageReport";
+import { shellWord } from "@core/devices/shellWord";
 import type { Core } from "@core/index";
 import { appPathsFor } from "@core/paths";
 import { PluginRecords } from "@core/plugins/pluginRecords";
 import { PROJECT_RUNBOOK_CONSENT } from "@core/projectFiles/projectRunbooks";
+import { PushedQuotaStore } from "@core/quota/pushedQuota";
 import { runbookConsentTitle } from "@core/runbooks/words";
 import { openDatabase } from "@core/storage/db";
 import { repoProjectId } from "@core/storage/projectStore";
 import { UsageStore } from "@core/storage/usageStore";
 import { seedTask } from "@core/tasks/seedTask";
 import { TaskService } from "@core/tasks/taskService";
+import { ANTIGRAVITY_PROVIDER_ID } from "@shared/antigravity";
 import type { AutomationSave } from "@shared/automation";
 import type { FmEvent } from "@shared/events";
 import type { Listing } from "@shared/listings";
@@ -29,6 +33,7 @@ import { AUTHOR, authorRepository, listing, standInIndex } from "../e2e/listedIt
 import { seedHostedOrigins, seedProject } from "../e2e/projectSeed";
 import { seedQuotaFixture } from "../e2e/quotaFixtures";
 import { starterFor } from "../e2e/starters";
+import type { AgyCommandScenario } from "./agyCommandStandIn";
 import { findableListings } from "./findableListings";
 import { PHONE_COPIES, PHONE_UNMATCHED, phoneCopiesState, seedPhoneCopies } from "./phoneCopies";
 
@@ -64,8 +69,10 @@ function gitRepo(dir: string): string {
   return dir;
 }
 
+const ANTIGRAVITY_ACCOUNT = "acct_phone_antigravity";
+
 /** Sign-ins as the vault lays them out, with invented credentials that expire long after the run. */
-function seedAccounts(userData: string, now: number): void {
+function seedAccounts(userData: string, now: number, antigravity: boolean): void {
   const { personal, work, team, metered } = PHONE_SETTINGS_ACCOUNTS;
   seedAccountRoot(userData);
   const oauth = (id: string) => {
@@ -87,6 +94,7 @@ function seedAccounts(userData: string, now: number): void {
   seedAccountAuth(userData, "openrouter", metered, {
     openrouter: { type: "api_key", key: "openrouter-invented-key" },
   });
+  if (antigravity) seedAccountStore(userData, ANTIGRAVITY_PROVIDER_ID, ANTIGRAVITY_ACCOUNT);
   seedAccountRegistry(userData, [
     {
       id: personal,
@@ -120,6 +128,18 @@ function seedAccounts(userData: string, now: number): void {
       enabled: true,
       createdAt: now - 10 * DAY,
     },
+    ...(antigravity
+      ? [
+          {
+            id: ANTIGRAVITY_ACCOUNT,
+            providerId: ANTIGRAVITY_PROVIDER_ID,
+            kind: "subscription_oauth",
+            label: "Google AI",
+            enabled: true,
+            createdAt: now - DAY,
+          },
+        ]
+      : []),
   ]);
 }
 
@@ -183,6 +203,52 @@ function seedAllowance(dir: string, now: number, session = 74): string {
         windows: [{ id: "credits", label: "credits", percentRemaining: 57 }],
       },
     ],
+  });
+}
+
+/** The phone test home's disposable HOME resolves this before any installed agy. */
+function seedAntigravity(root: string, userData: string, now: number): void {
+  const report = (remaining: number) =>
+    JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  window: "weekly",
+                  remaining_fraction: remaining,
+                  reset_time: new Date(now + 3 * DAY).toISOString(),
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  const saved = parseUsageReport(report(0.74), now);
+  if (!saved) throw new Error("The saved Antigravity report has no reading");
+  const db = openDatabase(userData);
+  new PushedQuotaStore(db).replace(ANTIGRAVITY_ACCOUNT, saved);
+  db.close();
+
+  const scenario = join(root, "agy-scenario.json");
+  writeFileSync(
+    scenario,
+    JSON.stringify({ print: { stdout: report(0.41) } } satisfies AgyCommandScenario),
+  );
+  const bin = join(root, "home", ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const args = [
+    process.execPath,
+    join(import.meta.dirname, "agyCommandStandIn.ts"),
+    scenario,
+    join(root, "agy.log"),
+  ];
+  writeFileSync(join(bin, "agy"), `#!/bin/sh\nexec ${args.map(shellWord).join(" ")} "$@"\n`, {
+    mode: 0o700,
   });
 }
 
@@ -320,10 +386,12 @@ const allowanceDir = (root: string) => join(root, "allowance");
 export async function seedPhoneSettings(
   root: string,
   userData: string,
+  antigravity = false,
 ): Promise<{ close(): Promise<void> }> {
   const now = Date.now();
   mkdirSync(userData, { recursive: true });
-  seedAccounts(userData, now);
+  seedAccounts(userData, now, antigravity);
+  if (antigravity) seedAntigravity(root, userData, now);
   // Read once the computer's allowance reader starts, in place of every provider's own address.
   process.env.INFINITARY_QUOTA_FIXTURE_DIR = seedAllowance(allowanceDir(root), now);
   seedWork(userData, now);
@@ -628,14 +696,16 @@ export async function phoneAppearanceCommand(
 export async function phoneSettingsControls(core: Core, root: string, seeded: boolean) {
   const rules = seeded ? await seedRunningPhoneSettings(core) : {};
   let allowanceOpens = 0;
+  let allowanceReads = 0;
   return {
-    noteAllowanceOpen() {
-      allowanceOpens += 1;
+    noteAllowanceRequest(channel: "inf:quota:opened" | "inf:quota:snapshot") {
+      if (channel === "inf:quota:opened") allowanceOpens += 1;
+      else allowanceReads += 1;
     },
     async state() {
-      return { ...(await phoneSettingsState(core, rules)), allowanceOpens };
+      return { ...(await phoneSettingsState(core, rules)), allowanceOpens, allowanceReads };
     },
-    async refreshAllowance() {
+    async refreshCodexAllowance() {
       if (!seeded) throw new Error("This computer was started without Settings data");
       const session = 41;
       seedAllowance(allowanceDir(root), Date.now(), session);

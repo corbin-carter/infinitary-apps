@@ -23,8 +23,8 @@ import java.util.regex.Pattern
  * deleting stay on the computer. Community is the `settings-community` part's; here it is read only as one of the pages a
  * phone that may only read, larger text and Arabic reach.
  *
- * Data: the test home starts on the Settings data (`tests/helpers/phoneSettings.ts`): four accounts, the allowance
- * readings of three, two projects, a few weeks of recorded usage and four automations, each written by the app's own
+ * Data: the test home starts on the Settings data (`tests/helpers/phoneSettings.ts`): five accounts, the allowance
+ * readings of four, two projects, a few weeks of recorded usage and four automations, each written by the app's own
  * writers, and one runbook added from the public list it reads at its own loopback address.
  * Completion: each page shows what the computer holds; each change made here is the computer's own afterwards
  * (`settings-state`); a new allowance reading reaches the open page, after the sandbox the script runs in has died; the
@@ -72,7 +72,7 @@ class SettingsPagesJourney : SettingsJourney() {
             requireThat(!exists(By.res("settings-appearance")), "Appearance shows on the First mate side")
         }
         rowSays("projects", "2 projects")
-        rowSays("intelligence", "4 accounts\u20031 needs a sign-in")
+        rowSays("intelligence", "5 accounts\u20031 needs a sign-in")
         rowSays("runbooks", "$on on\u2003${books.length() - on} off")
         rowSays("usage", "19.00M tokens\u2003Last 30 days")
         rowSays("automation", "1 active\u20031 paused")
@@ -132,6 +132,8 @@ class SettingsPagesJourney : SettingsJourney() {
     }
 
     private fun allowanceOpens() = home("settings-state", method = "GET").getInt("allowanceOpens")
+    private fun allowanceReads() = home("settings-state", method = "GET").getInt("allowanceReads")
+    private fun antigravityMeter() = meter("model:gemini:7d")
 
     private fun intelligence() {
         val opens = allowanceOpens()
@@ -139,16 +141,18 @@ class SettingsPagesJourney : SettingsJourney() {
         home("hold-card-action", body = """{"channel":"inf:quota:opened"}""")
         pressRow("intelligence")
         fact("Opening Intelligence asks for fresh allowance while showing the saved reading") {
-            requireThat(meter("session").startsWith("session, 74%"), "The saved session reading is missing")
             home("card-action-held")
+            requireThat(antigravityMeter().startsWith("weekly (Gemini), 74%"), "The saved Antigravity reading is missing")
+            still("settings-intelligence-saved")
         }
         val summary = settingsReveal(By.res("intelligence-summary"), "Intelligence's summary")
-        requireThat(summary.text == "4 accounts\u20031 needs a sign-in", "Intelligence's summary reads \"${summary.text}\"")
-        val accounts = listOf("personal", "work", "team", "metered").map { By.res("intelligence-account-acct_phone_$it") }
+        requireThat(summary.text == "5 accounts\u20031 needs a sign-in", "Intelligence's summary reads \"${summary.text}\"")
+        val names = listOf("personal", "work", "team", "antigravity", "metered")
+        val accounts = names.map { By.res("intelligence-account-acct_phone_$it") }
         fact("Intelligence lists the accounts in the computer's order") {
             // The sheet lists its parts in the order it draws them, but leaves out a part scrolled wholly out of sight,
             // so a small phone is read at the top and again with the last account in sight.
-            val expected = listOf("personal", "work", "team", "metered").map { "intelligence-account-acct_phone_$it" }
+            val expected = names.map { "intelligence-account-acct_phone_$it" }
             settingsToTop()
             val top = sheetParts().filter { it.startsWith("intelligence-account-") }
             settingsReveal(By.res(expected.last()), "the last account")
@@ -184,16 +188,21 @@ class SettingsPagesJourney : SettingsJourney() {
         // The next reading starts the sandbox again if it ran out of memory.
         val restarts = script.restarts
         val killed = script.way == "sandbox" && runBlocking { script.exhaustSandbox() }
-        home("release-card-action")
-        val later = 41
-        fact("A new allowance reading reaches the open page without asking again") {
-            requireSoon("The session meter never said $later% left: \"${meter("session")}\"", 40_000) { meter("session").startsWith("session, $later%") }
+        fact("The Antigravity push updates the open page without another refresh request") {
+            // Release just after a passive read, so the next update must come from the push, not the ten-second poll.
+            val beforeRelease = allowanceReads()
+            requireSoon("Intelligence stopped polling while open", 15_000) { allowanceReads() > beforeRelease }
+            home("release-card-action")
+            requireSoon("The Antigravity meter never said 41% left", 8_000) { antigravityMeter().startsWith("weekly (Gemini), 41%") }
+            val afterPush = allowanceReads()
+            requireSoon("Intelligence did not poll again after the push", 15_000) { allowanceReads() > afterPush }
             requireThat(allowanceOpens() == opens + 1, "The page asked for fresh allowance again without opening")
         }
         if (killed) fact("The sandbox starts again after it dies") {
             requireThat(script.restarts > restarts, "The runner started no new sandbox: ${script.restarts} restarts")
             requireThat(script.way == "sandbox", "After its death the page was built in ${script.way}")
         }
+        antigravityMeter()
         still("settings-intelligence-later")
         computers(accounts[0])
         backToList()
@@ -202,7 +211,7 @@ class SettingsPagesJourney : SettingsJourney() {
         pressRow("intelligence")
         fact("An older home still shows its saved allowance") {
             requireSoon("Opening did not reach the older home") { allowanceOpens() == beforeLegacy + 1 }
-            requireThat(meter("session").startsWith("session, $later%"), "The older home's saved reading is missing")
+            requireThat(antigravityMeter().startsWith("weekly (Gemini), 41%"), "The older home's saved reading is missing")
         }
     }
 
@@ -219,7 +228,7 @@ class SettingsPagesJourney : SettingsJourney() {
             val other = settingsReveal(By.res("intelligence-computers-dev_phone_builder"), "Builder Mac's pick")
             requireThat(home.visibleBounds.left < other.visibleBounds.left, "The first mate's computer comes first")
             requireThat(home.isChecked, "Intelligence opened on another computer")
-            requireThat(home.spoken == "Test Mac mini: 4 accounts\u20031 needs a sign-in", "The first mate's computer reads \"${home.spoken}\"")
+            requireThat(home.spoken == "Test Mac mini: 5 accounts\u20031 needs a sign-in", "The first mate's computer reads \"${home.spoken}\"")
             // Never reached since its computer started, Builder Mac reads connecting or out of reach.
             requireThat(other.spoken?.startsWith("Builder Mac: ") == true, "Builder Mac reads \"${other.spoken}\"")
             requireThat(!device.hasObject(group), "Another computer's accounts show before it is picked")
@@ -577,12 +586,10 @@ class SettingsPagesJourney : SettingsJourney() {
         }
         still("settings-community-read-only")
         backToList()
-        val opens = allowanceOpens()
         pressRow("intelligence")
-        fact("A phone that may only read shows saved allowance without asking for a fresh reading") {
+        fact("A phone that may only read shows saved allowance") {
             settingsReveal(By.res("intelligence-summary"), "Intelligence on a read-only phone")
-            requireThat(meter("session").startsWith("session, 41%"), "The read-only phone lost the saved allowance")
-            requireThat(allowanceOpens() == opens, "A read-only phone asked for fresh allowance")
+            requireThat(antigravityMeter().startsWith("weekly (Gemini), 41%"), "The read-only phone lost the saved allowance")
         }
         backToList()
         pressRow("runbooks")

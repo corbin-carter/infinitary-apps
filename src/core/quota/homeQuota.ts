@@ -408,8 +408,32 @@ export function startHomeQuota(options: {
   const endRefusedReadings = words.refusalEnded;
   // Dev/e2e can point the quota sensor at fixture files instead of live APIs.
   const fixtureDir = options.standIns.quotaFixtureDir;
-  const quotaRefresh: QuotaRefresh = fixtureDir
-    ? createFixtureRefresh(fixtureDir)
+  const pushedAccounts = (providerId?: string) =>
+    vault.list(providerId).flatMap((account) => {
+      const entry = quotaEntryForPiProvider(account.providerId);
+      if (!entry || entry.sensed) return [];
+      return [
+        {
+          accountId: account.id,
+          accountLabel: account.label,
+          quotaId: entry.quotaId,
+          providerLabel: entry.label,
+        },
+      ];
+    });
+  const fixtureRefresh = fixtureDir ? createFixtureRefresh(fixtureDir) : undefined;
+  const quotaRefresh: QuotaRefresh = fixtureRefresh
+    ? async (reason) => {
+        const result = await fixtureRefresh(reason);
+        // A fixture can stand in for the HTTP readings while Antigravity still pushes its own.
+        const accounts = pushedAccounts(ANTIGRAVITY_PROVIDER_ID).filter(
+          ({ accountId }) => !result.snapshot.providers.some((row) => row.accountId === accountId),
+        );
+        result.snapshot.providers.push(
+          ...pushedProviderViews(accounts, (id) => pushedQuota.windowsFor(id), Date.now()),
+        );
+        return result;
+      }
     : allowance.sensor({
         http: createQuotaHttp(),
         // Dev/e2e only, exactly like the fixture seam above: a packaged app
@@ -460,18 +484,7 @@ export function startHomeQuota(options: {
                 };
               }),
             ...pushedProviderViews(
-              vault.list().flatMap((account) => {
-                const entry = quotaEntryForPiProvider(account.providerId);
-                if (!entry || entry.sensed) return [];
-                return [
-                  {
-                    accountId: account.id,
-                    accountLabel: account.label,
-                    quotaId: entry.quotaId,
-                    providerLabel: entry.label,
-                  },
-                ];
-              }),
+              pushedAccounts(),
               (accountId) => pushedQuota.windowsFor(accountId),
               now,
             ),
