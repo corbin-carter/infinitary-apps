@@ -559,6 +559,7 @@ export async function startPhoneHome(
   // The core's own id for the hero card (a first mate card's id is the core's, not the one asked for).
   let heroId = "";
   let sceneObservationReads = 0;
+  let allowanceOpens = 0;
   // INF-1390: the core reaches each connection this home starts, as the app's shell attaches its
   // own (src/main/shell.ts), so the core's door answers the phone's link once it listens.
   let unreach = () => {};
@@ -623,10 +624,13 @@ export async function startPhoneHome(
         }
         if (channel === "inf:cards:picture" && Array.isArray(args) && args[0] === latePicture?.name)
           latePicture?.asked.resolve();
+        if (channel === "inf:quota:opened") allowanceOpens += 1;
         const held = [cardHold?.channel].flat().includes(channel) ? cardHold : undefined;
         if (held && !(Number((args as unknown[])[2]) < held.from)) {
           held.entered.resolve();
           await held.released.promise;
+          if (channel === "inf:quota:opened" && options.settings)
+            await readPhoneAllowanceAgain(core, root);
         }
         await sentRows.read(channel, args);
         if (refuseNext && channel === refuseNext.channel) {
@@ -1113,7 +1117,7 @@ export async function startPhoneHome(
         }
         // INF-3563: what the computer holds after the phone's Settings pages asked it to change something.
         case "GET settings-state":
-          result = await phoneSettingsState(core, settingsRules);
+          result = { ...(await phoneSettingsState(core, settingsRules)), allowanceOpens };
           break;
         case "POST settings-allowance":
           // Only a computer started on the stand-in readings reads them again.

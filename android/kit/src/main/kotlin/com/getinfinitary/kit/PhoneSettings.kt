@@ -137,6 +137,11 @@ class PhoneSettings(
 
     // Intelligence
 
+    suspend fun intelligenceOpened() {
+        // The new reading comes through the usual quota push; a home without this request keeps its saved reading.
+        if (home.canChange) ask(PhoneRequest.`quotaOpened`)
+    }
+
     private suspend fun readIntelligence() = coroutineScope {
         val accounts = async { ask(PhoneRequest.`accounts`) }
         val quota = async { ask(PhoneRequest.`quota`) }

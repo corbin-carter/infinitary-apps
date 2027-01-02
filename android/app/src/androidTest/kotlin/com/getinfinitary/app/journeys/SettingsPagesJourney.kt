@@ -131,8 +131,17 @@ class SettingsPagesJourney : SettingsJourney() {
         }
     }
 
+    private fun allowanceOpens() = home("settings-state", method = "GET").getInt("allowanceOpens")
+
     private fun intelligence() {
+        val opens = allowanceOpens()
+        requireThat(opens == 0, "The Settings list asked for fresh allowance")
+        home("hold-card-action", body = """{"channel":"inf:quota:opened"}""")
         pressRow("intelligence")
+        fact("Opening Intelligence asks for fresh allowance while showing the saved reading") {
+            requireThat(meter("session").startsWith("session, 74%"), "The saved session reading is missing")
+            home("card-action-held")
+        }
         val summary = settingsReveal(By.res("intelligence-summary"), "Intelligence's summary")
         requireThat(summary.text == "4 accounts\u20031 needs a sign-in", "Intelligence's summary reads \"${summary.text}\"")
         val accounts = listOf("personal", "work", "team", "metered").map { By.res("intelligence-account-acct_phone_$it") }
@@ -172,13 +181,14 @@ class SettingsPagesJourney : SettingsJourney() {
         settingsToTop()
         appearances("settings-intelligence", By.res("intelligence-summary"), "Intelligence's summary")
 
-        // The sandbox dies the way running out of memory ends it; the next reading, which Intelligence takes every ten
-        // seconds, starts it again and still shows the computer's new allowance on the open page.
+        // The next reading starts the sandbox again if it ran out of memory.
         val restarts = script.restarts
         val killed = script.way == "sandbox" && runBlocking { script.exhaustSandbox() }
-        val later = home("settings-allowance").getInt("session")
-        fact("A new allowance reading reaches the open page") {
+        home("release-card-action")
+        val later = 41
+        fact("A new allowance reading reaches the open page without asking again") {
             requireSoon("The session meter never said $later% left: \"${meter("session")}\"", 40_000) { meter("session").startsWith("session, $later%") }
+            requireThat(allowanceOpens() == opens + 1, "The page asked for fresh allowance again without opening")
         }
         if (killed) fact("The sandbox starts again after it dies") {
             requireThat(script.restarts > restarts, "The runner started no new sandbox: ${script.restarts} restarts")
@@ -186,6 +196,14 @@ class SettingsPagesJourney : SettingsJourney() {
         }
         still("settings-intelligence-later")
         computers(accounts[0])
+        backToList()
+        val beforeLegacy = allowanceOpens()
+        home("refuse-next-change", body = """{"channel":"inf:quota:opened","words":"Unknown request: inf:quota:opened"}""")
+        pressRow("intelligence")
+        fact("An older home still shows its saved allowance") {
+            requireSoon("Opening did not reach the older home") { allowanceOpens() == beforeLegacy + 1 }
+            requireThat(meter("session").startsWith("session, $later%"), "The older home's saved reading is missing")
+        }
     }
 
     /**
@@ -558,6 +576,14 @@ class SettingsPagesJourney : SettingsJourney() {
             requireThat(!control(add).isEnabled, "Add stayed on for a phone that only reads")
         }
         still("settings-community-read-only")
+        backToList()
+        val opens = allowanceOpens()
+        pressRow("intelligence")
+        fact("A phone that may only read shows saved allowance without asking for a fresh reading") {
+            settingsReveal(By.res("intelligence-summary"), "Intelligence on a read-only phone")
+            requireThat(meter("session").startsWith("session, 41%"), "The read-only phone lost the saved allowance")
+            requireThat(allowanceOpens() == opens, "A read-only phone asked for fresh allowance")
+        }
         backToList()
         pressRow("runbooks")
         home("offline")
