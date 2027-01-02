@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -63,8 +64,12 @@ class PhoneSettingsTest {
 
     @Before fun words() = EnglishWords.use()
 
-    private inner class Harness(val test: TestScope) {
-        val computer = StandInComputer(served)
+    private inner class Harness(
+        val test: TestScope,
+        answers: Map<String, JsonElement> = served,
+        pageScript: PhoneSettingsScript = script,
+    ) {
+        val computer = StandInComputer(answers)
         private var dialed = false
         val session = PhoneSession(
             mac = mac,
@@ -76,7 +81,7 @@ class PhoneSettingsTest {
             random = { 1.0 },
             decoding = StandardTestDispatcher(test.testScheduler),
         )
-        val settings = PhoneSettings(session.settingsHome, script, now = { test.testScheduler.currentTime })
+        val settings = PhoneSettings(session.settingsHome, pageScript, now = { test.testScheduler.currentTime })
 
         /** Joins with `access`, reads Automation and opens the draft, so every page action has what it needs. */
         fun reach(access: String) {
@@ -145,17 +150,30 @@ class PhoneSettingsTest {
         }
     }
 
-    @Test fun openingIntelligenceDoesNotWaitOnTheConnectionWatchdog() = runTest {
-        val h = Harness(this)
+    @Test fun anOlderHomeKeepsSavedAllowanceAfterRefusingTheRefresh() = runTest {
+        val saved = StandInComputer.json(mapOf("providers" to listOf(mapOf(
+            "provider" to "antigravity", "windows" to listOf(mapOf("id" to "model:gemini:7d", "percentRemaining" to 74)),
+        ))))
+        val snapshots = mutableListOf<JsonElement?>()
+        val h = Harness(this, served + (PhoneRequest.`quota`.raw to saved), PhoneSettingsScript { name, input ->
+            if (name == "intelligence") snapshots += PhoneJson.parse(input)["snapshot"]
+            script.page(name, input)
+        })
         h.reach("full")
+        h.answering { h.settings.refresh(PhoneSettings.Section.Intelligence) }
+        val page = requireNotNull(h.settings.intelligence.value)
         val opening = backgroundScope.launch { h.settings.intelligenceOpened() }
         runCurrent()
         assertEquals(listOf(PhoneRequest.`quotaOpened`.raw), h.changesSent)
         assertEquals("The refresh reply is still held", true, opening.isActive)
         assertEquals("A slow allowance read does not count towards the watchdog", false, h.session.awaitsAnswer)
-        h.computer.answer()
+        val request = h.computer.invokes.single { it["channel"].text == PhoneRequest.`quotaOpened`.raw }
+        h.computer.frame("t" to "result", "id" to request["id"].whole, "ok" to false, "error" to "Unknown request: inf:quota:opened")
         runCurrent()
-        assertEquals(false, opening.isActive)
+        assertEquals("Android handled the older home's reply", true, opening.isCompleted && !opening.isCancelled)
+        h.answering { h.settings.refresh(PhoneSettings.Section.Intelligence) }
+        assertEquals(listOf(saved, saved), snapshots)
+        assertEquals(page, h.settings.intelligence.value)
     }
 
     /** The iPhone's rule (docs/ios.md, "Settings pages in the computer's words"): out of reach, the last reading stays. */

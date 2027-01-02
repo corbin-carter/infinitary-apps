@@ -633,7 +633,6 @@ export async function startPhoneHome(
         if (refuseNext && channel === refuseNext.channel) {
           const { words } = refuseNext;
           refuseNext = undefined;
-          if (channel === "inf:quota:opened") settings.observeAllowance?.("allowanceRefusals");
           throw new Error(words);
         }
         const update = homeUpdate.answer(channel);

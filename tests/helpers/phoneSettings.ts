@@ -693,7 +693,7 @@ export async function phoneSettingsControls(
   antigravity = false,
 ) {
   const rules = seeded ? await seedRunningPhoneSettings(core) : {};
-  const allowance = { allowanceOpens: 0, allowanceReads: 0, allowanceRefusals: 0 };
+  const allowance = { allowanceOpens: 0, allowanceReads: 0 };
   return {
     observeAllowance: antigravity
       ? (fact: keyof typeof allowance) => {

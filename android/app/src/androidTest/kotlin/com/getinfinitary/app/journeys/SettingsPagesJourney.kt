@@ -134,9 +134,8 @@ class SettingsPagesJourney : SettingsJourney() {
         }
     }
 
-    private fun allowanceOpens() = allowanceCount("allowanceOpens")
-    private fun allowanceReads() = allowanceCount("allowanceReads")
-    private fun allowanceCount(name: String) = home("settings-state", method = "GET").getInt(name)
+    private fun allowanceOpens() = home("settings-state", method = "GET").getInt("allowanceOpens")
+    private fun allowanceReads() = home("settings-state", method = "GET").getInt("allowanceReads")
 
     private fun awaitPassiveAllowanceRead() {
         val app = instrumentation.targetContext.applicationContext as PhoneApp
@@ -160,7 +159,7 @@ class SettingsPagesJourney : SettingsJourney() {
         }
     }
 
-    private fun antigravityMeter() = meter("model:gemini:7d")
+    private fun antigravityMeter() = meter(ANTIGRAVITY_WINDOW)
 
     private fun intelligence() {
         val opens = allowanceOpens()
@@ -216,11 +215,17 @@ class SettingsPagesJourney : SettingsJourney() {
         val restarts = script.restarts
         val killed = script.way == "sandbox" && runBlocking { script.exhaustSandbox() }
         fact("The Antigravity push updates the open page without another refresh request") {
+            val selector = By.res("intelligence-meter-$ANTIGRAVITY_WINDOW")
+            settingsReveal(selector, "the Antigravity meter")
             // Release just after a saved read, before the next ten-second poll can update the meter.
             val beforeRelease = allowanceReads()
             requireSoon("Intelligence did not read saved allowance while the refresh was held", 15_000) { allowanceReads() > beforeRelease }
+            val deadline = SystemClock.elapsedRealtime() + 8_000
             home("release-card-action")
-            requireSoon("The Antigravity meter never said 41% left", 8_000) { antigravityMeter().startsWith("weekly (Gemini), 41%") }
+            requireSoon("The Antigravity meter did not say 41% before the next poll", 8_000) {
+                device.findObject(selector)?.meterWords()?.startsWith("weekly (Gemini), 41%") == true &&
+                    SystemClock.elapsedRealtime() < deadline
+            }
             awaitPassiveAllowanceRead()
             requireThat(allowanceOpens() == opens + 1, "The page asked for fresh allowance again without opening")
         }
@@ -231,15 +236,6 @@ class SettingsPagesJourney : SettingsJourney() {
         antigravityMeter()
         still("settings-intelligence-later")
         computers(accounts[0])
-        backToList()
-        val beforeLegacy = allowanceCount("allowanceRefusals")
-        home("refuse-next-change", body = """{"channel":"inf:quota:opened","words":"Unknown request: inf:quota:opened"}""")
-        pressRow("intelligence")
-        fact("An older home still shows its saved allowance") {
-            requireSoon("The older home did not refuse the refresh") { allowanceCount("allowanceRefusals") == beforeLegacy + 1 }
-            awaitPassiveAllowanceRead()
-            requireThat(antigravityMeter().startsWith("weekly (Gemini), 41%"), "The older home's saved reading is missing")
-        }
     }
 
     /**
@@ -761,11 +757,11 @@ class SettingsPagesJourney : SettingsJourney() {
     // ---- Helpers
 
     private fun meter(id: String): String =
-        runCatching {
-            // The meter's tag and its spoken words sit on two nodes of the same place, the words on the inner one.
-            val meter = settingsReveal(By.res("intelligence-meter-$id"), "the $id meter")
-            meter.contentDescription ?: meter.findObject(By.desc(Pattern.compile(".+")))?.contentDescription.orEmpty()
-        }.getOrDefault("")
+        runCatching { settingsReveal(By.res("intelligence-meter-$id"), "the $id meter").meterWords() }.getOrDefault("")
+
+    // The meter's tag and its spoken words can sit on separate nodes.
+    private fun UiObject2.meterWords(): String =
+        contentDescription ?: findObject(By.desc(Pattern.compile(".+")))?.contentDescription.orEmpty()
 
     /**
      * What TalkBack says on focusing this choice: its own words, or those of the one part drawn inside it that holds
@@ -864,6 +860,7 @@ class SettingsPagesJourney : SettingsJourney() {
     private companion object {
         /** A rule row's own button (`automation-<action>-<rule>`), never Pause all. */
         val RULE_ACTION: Pattern = Pattern.compile("automation-(pause|resume|review|apply)-(?!all\\b).+")
+        const val ANTIGRAVITY_WINDOW = "model:gemini:7d"
         const val MOST_KEYS = 30
     }
 }
