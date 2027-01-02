@@ -1,13 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseUsageReport } from "@core/antigravity/usageReport";
 import { shellWord } from "@core/devices/shellWord";
 import type { Core } from "@core/index";
 import { appPathsFor } from "@core/paths";
 import { PluginRecords } from "@core/plugins/pluginRecords";
 import { PROJECT_RUNBOOK_CONSENT } from "@core/projectFiles/projectRunbooks";
-import { PushedQuotaStore } from "@core/quota/pushedQuota";
 import { runbookConsentTitle } from "@core/runbooks/words";
 import { openDatabase } from "@core/storage/db";
 import { repoProjectId } from "@core/storage/projectStore";
@@ -33,7 +31,6 @@ import { AUTHOR, authorRepository, listing, standInIndex } from "../e2e/listedIt
 import { seedHostedOrigins, seedProject } from "../e2e/projectSeed";
 import { seedQuotaFixture } from "../e2e/quotaFixtures";
 import { starterFor } from "../e2e/starters";
-import type { AgyCommandScenario } from "./agyCommandStandIn";
 import { findableListings } from "./findableListings";
 import { PHONE_COPIES, PHONE_UNMATCHED, phoneCopiesState, seedPhoneCopies } from "./phoneCopies";
 
@@ -147,7 +144,7 @@ function seedAccounts(userData: string, now: number, antigravity: boolean): void
  * The allowance readings: one account well inside both of its windows, one
  * the provider says must sign in again, one whose last reading is stale.
  */
-function seedAllowance(dir: string, now: number, session = 74): string {
+function seedAllowance(dir: string, now: number, session = 74, antigravity?: number): string {
   const { personal, work, team } = PHONE_SETTINGS_ACCOUNTS;
   return seedQuotaFixture(dir, {
     generatedAt: new Date(now).toISOString(),
@@ -202,54 +199,45 @@ function seedAllowance(dir: string, now: number, session = 74): string {
         stale: true,
         windows: [{ id: "credits", label: "credits", percentRemaining: 57 }],
       },
+      ...(antigravity === undefined
+        ? []
+        : [
+            {
+              provider: "antigravity",
+              label: "Antigravity",
+              accountId: ANTIGRAVITY_ACCOUNT,
+              status: "ok" as const,
+              stale: false,
+              windows: [
+                { id: "model:gemini:7d", label: "weekly (Gemini)", percentRemaining: antigravity },
+              ],
+            },
+          ]),
     ],
   });
 }
 
-/** The phone test home's disposable HOME resolves this before any installed agy. */
-function seedAntigravity(root: string, userData: string, now: number): void {
-  const report = (remaining: number) =>
-    JSON.stringify({
-      command: {
-        name: "usage",
-        data: {
-          groups: [
-            {
-              name: "Gemini Models",
-              buckets: [
-                {
-                  window: "weekly",
-                  remaining_fraction: remaining,
-                  reset_time: new Date(now + 3 * DAY).toISOString(),
-                },
-              ],
-            },
-          ],
-        },
-      },
-    });
-  const saved = parseUsageReport(report(0.74), now);
-  if (!saved) throw new Error("The saved Antigravity report has no reading");
-  const db = openDatabase(userData);
-  new PushedQuotaStore(db).replace(ANTIGRAVITY_ACCOUNT, saved);
-  db.close();
-
-  const scenario = join(root, "agy-scenario.json");
-  writeFileSync(
-    scenario,
-    JSON.stringify({ print: { stdout: report(0.41) } } satisfies AgyCommandScenario),
+/** Only the Android Settings journey: the usage command advances its disposable snapshot. */
+function scriptAntigravityReading(root: string, now: number): void {
+  const fresh = 41;
+  const next = shellWord(
+    join(seedAllowance(join(root, "allowance-next"), now, 74, fresh), "snapshot.json"),
   );
+  const current = shellWord(join(allowanceDir(root), "snapshot.json"));
+  const bucket = { window: "weekly", remaining_fraction: fresh / 100 };
+  const groups = [{ name: "Gemini Models", buckets: [bucket] }];
+  const report = shellWord(JSON.stringify({ command: { name: "usage", data: { groups } } }));
   const bin = join(root, "home", ".local", "bin");
   mkdirSync(bin, { recursive: true });
-  const args = [
-    process.execPath,
-    join(import.meta.dirname, "agyCommandStandIn.ts"),
-    scenario,
-    join(root, "agy.log"),
-  ];
-  writeFileSync(join(bin, "agy"), `#!/bin/sh\nexec ${args.map(shellWord).join(" ")} "$@"\n`, {
-    mode: 0o700,
-  });
+  const script = `#!/bin/sh
+case "$1:$2" in
+  usage:--json) exit 0 ;;
+  -p:/usage) if [ -f ${next} ]; then mv -f ${next} ${current} || exit 1; fi
+    printf '%s\\n' ${report} ;;
+  *) exit 2 ;;
+esac
+`;
+  writeFileSync(join(bin, "agy"), script, { mode: 0o700 });
 }
 
 const workId = (index: number) => `phone-usage-${index}`;
@@ -391,9 +379,14 @@ export async function seedPhoneSettings(
   const now = Date.now();
   mkdirSync(userData, { recursive: true });
   seedAccounts(userData, now, antigravity);
-  if (antigravity) seedAntigravity(root, userData, now);
+  if (antigravity) scriptAntigravityReading(root, now);
   // Read once the computer's allowance reader starts, in place of every provider's own address.
-  process.env.INFINITARY_QUOTA_FIXTURE_DIR = seedAllowance(allowanceDir(root), now);
+  process.env.INFINITARY_QUOTA_FIXTURE_DIR = seedAllowance(
+    allowanceDir(root),
+    now,
+    74,
+    antigravity ? 74 : undefined,
+  );
   seedWork(userData, now);
   const made = await seedMade(root, userData);
   const list = await seedAddedRunbook(root, userData, now, made.listings);
@@ -693,17 +686,22 @@ export async function phoneAppearanceCommand(
   return core.dispatch("inf:settings:appearance:set", [{ ...look, ambientMusic: true }]);
 }
 
-export async function phoneSettingsControls(core: Core, root: string, seeded: boolean) {
+export async function phoneSettingsControls(
+  core: Core,
+  root: string,
+  seeded: boolean,
+  antigravity = false,
+) {
   const rules = seeded ? await seedRunningPhoneSettings(core) : {};
-  let allowanceOpens = 0;
-  let allowanceReads = 0;
+  const allowance = { allowanceOpens: 0, allowanceReads: 0, allowanceRefusals: 0 };
   return {
-    noteAllowanceRequest(channel: "inf:quota:opened" | "inf:quota:snapshot") {
-      if (channel === "inf:quota:opened") allowanceOpens += 1;
-      else allowanceReads += 1;
-    },
+    observeAllowance: antigravity
+      ? (fact: keyof typeof allowance) => {
+          allowance[fact] += 1;
+        }
+      : undefined,
     async state() {
-      return { ...(await phoneSettingsState(core, rules)), allowanceOpens, allowanceReads };
+      return { ...(await phoneSettingsState(core, rules)), ...(antigravity ? allowance : {}) };
     },
     async refreshCodexAllowance() {
       if (!seeded) throw new Error("This computer was started without Settings data");

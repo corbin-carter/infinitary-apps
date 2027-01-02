@@ -234,7 +234,12 @@ export async function startPhoneHome(
   const scene = phoneSceneFixture(core, userData, () => connection.settled());
   const driftCard = phoneSceneDrift(core);
   const google = phoneGoogleControls(core, googleStandIn);
-  const settings = await phoneSettingsControls(core, root, options.settings === true);
+  const settings = await phoneSettingsControls(
+    core,
+    root,
+    options.settings === true,
+    options.settingsAntigravity,
+  );
   const panels = phonePanelControls(core, frameLib);
   const launch = phoneLaunchWorld(core, userData, frameLib, () => connection.settled());
   const cardReads = phoneCardReadControls(core, async () => {
@@ -618,8 +623,7 @@ export async function startPhoneHome(
         }
         if (channel === "inf:cards:picture" && Array.isArray(args) && args[0] === latePicture?.name)
           latePicture?.asked.resolve();
-        if (channel === "inf:quota:opened" || channel === "inf:quota:snapshot")
-          settings.noteAllowanceRequest(channel);
+        if (channel === "inf:quota:opened") settings.observeAllowance?.("allowanceOpens");
         const held = [cardHold?.channel].flat().includes(channel) ? cardHold : undefined;
         if (held && !(Number((args as unknown[])[2]) < held.from)) {
           held.entered.resolve();
@@ -629,12 +633,14 @@ export async function startPhoneHome(
         if (refuseNext && channel === refuseNext.channel) {
           const { words } = refuseNext;
           refuseNext = undefined;
+          if (channel === "inf:quota:opened") settings.observeAllowance?.("allowanceRefusals");
           throw new Error(words);
         }
         const update = homeUpdate.answer(channel);
         if (update) return update as Awaited<ReturnType<typeof core.dispatch<typeof channel>>>;
         moveReach.heard(channel, args, actor);
         const result = await core.dispatch(channel, args, actor, viewer);
+        if (channel === "inf:quota:snapshot") settings.observeAllowance?.("allowanceReads");
         const lost = channel === "inf:converse" ? loseNextReply : undefined;
         if (lost === "after" || typeof lost === "number") loseNextReply = undefined;
         if (lost === "after") await connection.close();

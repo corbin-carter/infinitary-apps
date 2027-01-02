@@ -1,6 +1,7 @@
 package com.getinfinitary.app.journeys
 
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.javascriptengine.JavaScriptSandbox
@@ -8,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
 import androidx.test.uiautomator.UiObject2
+import com.getinfinitary.app.PhoneApp
+import com.getinfinitary.app.PhoneHome
 import com.getinfinitary.app.SettingsScript
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -131,8 +134,32 @@ class SettingsPagesJourney : SettingsJourney() {
         }
     }
 
-    private fun allowanceOpens() = home("settings-state", method = "GET").getInt("allowanceOpens")
-    private fun allowanceReads() = home("settings-state", method = "GET").getInt("allowanceReads")
+    private fun allowanceOpens() = allowanceCount("allowanceOpens")
+    private fun allowanceReads() = allowanceCount("allowanceReads")
+    private fun allowanceCount(name: String) = home("settings-state", method = "GET").getInt(name)
+
+    private fun awaitPassiveAllowanceRead() {
+        val app = instrumentation.targetContext.applicationContext as PhoneApp
+        val session = (app.home.screen.value as PhoneHome.Screen.Joined).session
+        fun readingVersion() = session.settingsRevision.value to session.reachCount.value
+        var version = readingVersion()
+        var quietSince = SystemClock.elapsedRealtime()
+        var readsAfterQuiet: Int? = null
+        // Pushes and reconnects also reread the page. Count only a read after a full quiet poll interval.
+        requireSoon("Intelligence did not read saved allowance after a quiet poll interval", 35_000) {
+            val reads = allowanceReads()
+            val current = readingVersion()
+            val now = SystemClock.elapsedRealtime()
+            if (version != current) {
+                version = current
+                quietSince = now
+                readsAfterQuiet = null
+            }
+            if (now - quietSince < 10_000) false
+            else readsAfterQuiet?.let { reads > it } ?: run { readsAfterQuiet = reads; false }
+        }
+    }
+
     private fun antigravityMeter() = meter("model:gemini:7d")
 
     private fun intelligence() {
@@ -189,13 +216,12 @@ class SettingsPagesJourney : SettingsJourney() {
         val restarts = script.restarts
         val killed = script.way == "sandbox" && runBlocking { script.exhaustSandbox() }
         fact("The Antigravity push updates the open page without another refresh request") {
-            // Release just after a passive read, so the next update must come from the push, not the ten-second poll.
+            // Release just after a saved read, before the next ten-second poll can update the meter.
             val beforeRelease = allowanceReads()
-            requireSoon("Intelligence stopped polling while open", 15_000) { allowanceReads() > beforeRelease }
+            requireSoon("Intelligence did not read saved allowance while the refresh was held", 15_000) { allowanceReads() > beforeRelease }
             home("release-card-action")
             requireSoon("The Antigravity meter never said 41% left", 8_000) { antigravityMeter().startsWith("weekly (Gemini), 41%") }
-            val afterPush = allowanceReads()
-            requireSoon("Intelligence did not poll again after the push", 15_000) { allowanceReads() > afterPush }
+            awaitPassiveAllowanceRead()
             requireThat(allowanceOpens() == opens + 1, "The page asked for fresh allowance again without opening")
         }
         if (killed) fact("The sandbox starts again after it dies") {
@@ -206,11 +232,12 @@ class SettingsPagesJourney : SettingsJourney() {
         still("settings-intelligence-later")
         computers(accounts[0])
         backToList()
-        val beforeLegacy = allowanceOpens()
+        val beforeLegacy = allowanceCount("allowanceRefusals")
         home("refuse-next-change", body = """{"channel":"inf:quota:opened","words":"Unknown request: inf:quota:opened"}""")
         pressRow("intelligence")
         fact("An older home still shows its saved allowance") {
-            requireSoon("Opening did not reach the older home") { allowanceOpens() == beforeLegacy + 1 }
+            requireSoon("The older home did not refuse the refresh") { allowanceCount("allowanceRefusals") == beforeLegacy + 1 }
+            awaitPassiveAllowanceRead()
             requireThat(antigravityMeter().startsWith("weekly (Gemini), 41%"), "The older home's saved reading is missing")
         }
     }
