@@ -113,14 +113,7 @@ import { phoneSecretBringCommand } from "./phoneSecretBrings";
 import { phoneSecretsElsewhere } from "./phoneSecretsElsewhere";
 import { phoneSecretUses } from "./phoneSecretUses";
 import { phoneSentRowControls } from "./phoneSentRows";
-import {
-  PHONE_SETTINGS_SESSION_LATER,
-  phoneAppearanceCommand,
-  phoneSettingsState,
-  readPhoneAllowanceAgain,
-  seedPhoneSettings,
-  seedRunningPhoneSettings,
-} from "./phoneSettings";
+import { phoneAppearanceCommand, phoneSettingsControls, seedPhoneSettings } from "./phoneSettings";
 import { phonePreviewDrawer, startPhoneShare } from "./phoneShareCard";
 import { phoneSshControls } from "./phoneSsh";
 import { cardClosed } from "./phoneSwipeFixture";
@@ -239,7 +232,7 @@ export async function startPhoneHome(
   const scene = phoneSceneFixture(core, userData, () => connection.settled());
   const driftCard = phoneSceneDrift(core);
   const google = phoneGoogleControls(core, googleStandIn);
-  const settingsRules = options.settings ? await seedRunningPhoneSettings(core) : {};
+  const settings = await phoneSettingsControls(core, root, options.settings === true);
   const panels = phonePanelControls(core, frameLib);
   const launch = phoneLaunchWorld(core, userData, frameLib, () => connection.settled());
   const cardReads = phoneCardReadControls(core, async () => {
@@ -559,7 +552,6 @@ export async function startPhoneHome(
   // The core's own id for the hero card (a first mate card's id is the core's, not the one asked for).
   let heroId = "";
   let sceneObservationReads = 0;
-  let allowanceOpens = 0;
   // INF-1390: the core reaches each connection this home starts, as the app's shell attaches its
   // own (src/main/shell.ts), so the core's door answers the phone's link once it listens.
   let unreach = () => {};
@@ -624,13 +616,12 @@ export async function startPhoneHome(
         }
         if (channel === "inf:cards:picture" && Array.isArray(args) && args[0] === latePicture?.name)
           latePicture?.asked.resolve();
-        if (channel === "inf:quota:opened") allowanceOpens += 1;
+        if (channel === "inf:quota:opened") settings.noteAllowanceOpen();
         const held = [cardHold?.channel].flat().includes(channel) ? cardHold : undefined;
         if (held && !(Number((args as unknown[])[2]) < held.from)) {
           held.entered.resolve();
           await held.released.promise;
-          if (channel === "inf:quota:opened" && options.settings)
-            await readPhoneAllowanceAgain(core, root);
+          if (channel === "inf:quota:opened" && options.settings) await settings.refreshAllowance();
         }
         await sentRows.read(channel, args);
         if (refuseNext && channel === refuseNext.channel) {
@@ -1117,13 +1108,10 @@ export async function startPhoneHome(
         }
         // INF-3563: what the computer holds after the phone's Settings pages asked it to change something.
         case "GET settings-state":
-          result = { ...(await phoneSettingsState(core, settingsRules)), allowanceOpens };
+          result = await settings.state();
           break;
         case "POST settings-allowance":
-          // Only a computer started on the stand-in readings reads them again.
-          if (!options.settings) throw new Error("This computer was started without Settings data");
-          await readPhoneAllowanceAgain(core, root);
-          result = { session: PHONE_SETTINGS_SESSION_LATER };
+          result = await settings.refreshAllowance();
           break;
         // INF-3830 piece 2's phone part: the fixture panel on the computer, its data, its stop and its library.
         case "POST panel-seed":

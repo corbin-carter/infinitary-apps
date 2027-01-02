@@ -625,16 +625,24 @@ export async function phoneAppearanceCommand(
   return core.dispatch("inf:settings:appearance:set", [{ ...look, ambientMusic: true }]);
 }
 
-/** What is left of the first account's session window once the computer reads its allowance again. */
-export const PHONE_SETTINGS_SESSION_LATER = 41;
-
-/**
- * The computer reads its allowance again, as it does on its own clock, and
- * finds the first account's session window further used.
- */
-export async function readPhoneAllowanceAgain(core: Core, root: string): Promise<void> {
-  seedAllowance(allowanceDir(root), Date.now(), PHONE_SETTINGS_SESSION_LATER);
-  await core.dispatch("inf:quota:refresh", []);
+export async function phoneSettingsControls(core: Core, root: string, seeded: boolean) {
+  const rules = seeded ? await seedRunningPhoneSettings(core) : {};
+  let allowanceOpens = 0;
+  return {
+    noteAllowanceOpen() {
+      allowanceOpens += 1;
+    },
+    async state() {
+      return { ...(await phoneSettingsState(core, rules)), allowanceOpens };
+    },
+    async refreshAllowance() {
+      if (!seeded) throw new Error("This computer was started without Settings data");
+      const session = 41;
+      seedAllowance(allowanceDir(root), Date.now(), session);
+      await core.dispatch("inf:quota:refresh", []);
+      return { session };
+    },
+  };
 }
 
 /** The prompt of the one automation that has run, with the detail the computer fills in as it runs. */
